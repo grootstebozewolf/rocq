@@ -143,12 +143,18 @@ let rec check_with_def (cst, ustate) env struc (idl, wth) mp =
          canonical. Depending on the context, one may be preferred to the
          other but there is no "best" choice a priori. Some code out there
          depends on picking MT, so we enshrine this decision here. *)
-      let cb' =
-        { cb with
-          const_body = Def wth.w_def;
-          const_type = typ;
-          const_universes = univs;
-          const_body_code = wth.w_bytecode; }
+      let cb' = match cb.const_body with
+        | Def _ ->
+          (* The new body is convertible to the current one, but we must not
+             replace it: the guard condition of the fixpoints in the rest of the
+             signature may rely on it, and it is not invariant by conversion. *)
+          cb
+        | Undef _ | OpaqueDef _ | Primitive _ | Symbol _ ->
+          { cb with
+            const_body = Def wth.w_def;
+            const_type = typ;
+            const_universes = univs;
+            const_body_code = wth.w_bytecode; }
       in
       before@(lab,SFBconst(cb'))::after, ctx'
     else

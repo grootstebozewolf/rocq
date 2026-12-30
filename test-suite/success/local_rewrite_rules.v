@@ -1,5 +1,29 @@
 (* -*- mode: coq; coq-prog-args: ("-allow-rewrite-rules") -*- *)
 
+(* A module can implement a symbol by a definition that has the same rules up to
+   conversion. The guard condition is not invariant by conversion, so it cannot
+   rely on the rules of a symbol that comes from a functor parameter. *)
+Module GuardCondition.
+  Module Type T.
+    Symbol K : (nat -> nat) -> nat -> nat.
+    Rewrite Rule K_rule := K ?g ?m => ?g ?m.
+  End T.
+
+  Module M.
+    Definition K (g : nat -> nat) (m : nat) := (fun _ => g m) (g (S m)).
+  End M.
+
+  Module F (X : T).
+    Fail Fixpoint f (n : nat) : nat :=
+      match n with 0 => 0 | S m => let _ := X.K f m in 0 end.
+  End F.
+
+  Module N := F M.
+
+  Fail Fixpoint f (n : nat) : nat :=
+    match n with 0 => 0 | S m => let _ := M.K f m in 0 end.
+End GuardCondition.
+
 Module Type Plus.
   Symbol plus : nat -> nat -> nat.
   Rewrite Rules plus_r :=

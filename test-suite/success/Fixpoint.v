@@ -307,8 +307,11 @@ End NestedApplicationsWithVariables.
 
 Module NestedApplicationsWithParameters.
 
+(* Module operations can define a parameter as a function that applies its
+   argument to anything, see bug_22587.v. They cannot replace this one, but the
+   guard condition does not make a difference. *)
 Parameter h : (nat -> nat) -> nat.
-Fixpoint f n :=
+Fail Fixpoint f n :=
   match n with
   | 0 => 0
   | S p => (fun _ => 0) (h f)

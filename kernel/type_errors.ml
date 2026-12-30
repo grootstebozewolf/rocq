@@ -23,6 +23,7 @@ type 'constr pfix_guard_error =
   | RecursionNotOnInductiveType of 'constr
   | RecursionOnIllegalTerm of int * (env * 'constr) * (int list * int list) Lazy.t
   | NotEnoughArgumentsForFixCall of int
+  | RecursiveCallBlockedBy of GlobRef.t * 'constr pfix_guard_error
   | FixpointOnNonEliminable of Sorts.t * Sorts.t
 
 type 'constr pcofix_guard_error =
@@ -199,11 +200,12 @@ let error_ill_formed_inductive env ind kn =
 let error_too_large_array_literal env sz =
   raise (TypeError (env, TooLargeArrayLiteral sz))
 
-let map_pfix_guard_error f = function
+let rec map_pfix_guard_error f = function
 | NotEnoughAbstractionInFixBody _ | NotEnoughArgumentsForFixCall _
 | RecCallInFixBinderType as e -> e
 | RecursionNotOnInductiveType c -> RecursionNotOnInductiveType (f c)
 | RecursionOnIllegalTerm (n, (env, c), l1_l2) -> RecursionOnIllegalTerm (n, (env, f c), l1_l2)
+| RecursiveCallBlockedBy (gr, e) -> RecursiveCallBlockedBy (gr, map_pfix_guard_error f e)
 | FixpointOnNonEliminable (s, s') -> FixpointOnNonEliminable (s, s')
 
 let map_pcofix_guard_error f = function

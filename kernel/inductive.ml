@@ -72,6 +72,40 @@ let inductive_nonrec_rec_paramdecls (mib,u) =
 let instantiate_inductive_constraints mib u =
   UVars.AbstractContext.instantiate u (Declareops.inductive_polymorphic_context mib)
 
+(** The environment in which the guard conditions reduce terms and inspect them.
+    They are not invariant by conversion, and they cannot be if terms are to
+    normalize, since [f n] is convertible to [(fun _ => f n) (f (S n))]. So they
+    do not use the bodies that module operations can replace.
+
+    What they learn about a term must remain true whatever these bodies are.
+    When the absence of a body matters, see [blocked_by], a recursive call is
+    accepted only if it is fine in all cases. *)
+let guard_env env =
+  Environ.hide_replaceable_bodies (Environ.typing_flags env).check_guarded env
+
+(** What prevents a weak head normal form from being reduced further, if this can
+    change once more constants have a body *)
+let rec blocked_by ?evars env c =
+  let hd, args = decompose_app c in
+  match kind hd with
+  | Const (cst, _) ->
+    begin match lookup_constant_opt cst env with
+    | Some { const_body = Primitive _; _ } ->
+      Array.find_map (fun arg -> blocked_by ?evars env (whd_all ?evars env arg)) args
+    | Some _ | None (* side effects may not be there yet when elaborating a term *) ->
+      Some (GlobRef.ConstRef cst)
+    end
+  | Case (ci, _, _, _, CaseInvert _, _, _) ->
+    (* the indices are not convertible to those of the constructor *)
+    Some (GlobRef.IndRef ci.ci_ind)
+  | Case (_, _, _, _, NoInvert, c, _) | Proj (_, _, c) -> blocked_by ?evars env c
+  | Fix ((recindxs, i), _) ->
+    if recindxs.(i) < Array.length args then blocked_by ?evars env args.(recindxs.(i))
+    else None
+  | Rel _ | Var _ | Meta _ | Evar _ | Sort _ | Cast _ | Prod _ | Lambda _
+  | LetIn _ | App _ | Ind _ | Construct _ | CoFix _ | Int _ | Float _
+  | String _ | Array _ -> None
+
 (** Splits a fixpoint body between the context until the [recindx+1]-th
     assumption, and the rest of the body. Inlines local definitions,
     which is necessary for the computation of uniform arguments,
@@ -806,12 +840,17 @@ type size = Large | Strict
     the wf_paths argument specifies which constructor arguments are recursive,
     it can never be empty or this downgrades the specification to [NotSubterm];
     the [int set] is the same as in [Vars l];
-  - NotSubterm: the term is not a subterm in any kind **)
+  - NotSubterm: the term is not a subterm in any kind.
+
+  When reduction is blocked by a constant that has no body, see [blocked_by], the
+  term is at least as acceptable as its specification, but it can be more so once
+  this constant is defined. What blocks is recorded in [Subterm] and [NotSubterm],
+  so that nobody concludes that the term is not a subterm for sure. **)
 type t = private
   | DeadCode
   | Vars of Int.Set.t
-  | Subterm of size * WfPaths.t * Int.Set.t
-  | NotSubterm
+  | Subterm of size * WfPaths.t * Int.Set.t * GlobRef.t option
+  | NotSubterm of GlobRef.t option
 
 val structural : WfPaths.t -> t
 val strict_subterm : WfPaths.t -> t
@@ -819,11 +858,14 @@ val strict_subterm : WfPaths.t -> t
 val dead_code : t
 val not_subterm : t
 
+val depending_on : GlobRef.t option -> t -> t
+(** Records what blocks a more precise specification, if anything *)
+
 val internal : int -> t
 val make_internal : int -> t lazy_t -> t lazy_t
 
 type check_result =
-  | InvalidSubterm
+  | InvalidSubterm of GlobRef.t option
   | NeedReduce of Int.Set.t
 
 val check : t -> WfPaths.t -> check_result
@@ -859,66 +901,79 @@ let inter_size s1 s2 =
     the wf_paths argument specifies which constructor arguments are recursive,
     it can never be empty or this downgrades the specification to [NotSubterm];
     the [int set] is the same as in [Vars l];
-  - NotSubterm: the term is not a subterm in any kind **)
+  - NotSubterm: the term is not a subterm in any kind.
+
+  When reduction is blocked by a constant that has no body, see [blocked_by], the
+  term is at least as acceptable as its specification, but it can be more so once
+  this constant is defined. What blocks is recorded in [Subterm] and [NotSubterm],
+  so that nobody concludes that the term is not a subterm for sure. **)
 
 type t =
   | DeadCode
   | Vars of Int.Set.t
-  | Subterm of size * WfPaths.t * Int.Set.t
-  | NotSubterm
+  | Subterm of size * WfPaths.t * Int.Set.t * GlobRef.t option
+  | NotSubterm of GlobRef.t option
 
 (** Constructor for Subterm, which possibly downgrades to NotSubterm *)
-let spec_of_tree size vars tree =
+let spec_of_tree size vars blocked tree =
   if WfPaths.is_norec tree then
-    NotSubterm
+    NotSubterm blocked
   else
-    Subterm (size, tree, vars)
+    Subterm (size, tree, vars, blocked)
 
 let structural tree =
-  spec_of_tree Large Int.Set.empty tree
+  spec_of_tree Large Int.Set.empty None tree
 
 let strict_subterm tree =
-  spec_of_tree Strict Int.Set.empty tree
+  spec_of_tree Strict Int.Set.empty None tree
 
 let internal n =
   assert (n >= 1);
   Vars (Int.Set.singleton n)
 
 let dead_code = DeadCode
-let not_subterm = NotSubterm
+let not_subterm = NotSubterm None
+
+let depending_on blocked spec =
+  match blocked, spec with
+  | None, _ | Some _, (DeadCode | Vars _) -> spec
+  | Some _, Subterm (size, tree, vars, _) -> Subterm (size, tree, vars, blocked)
+  | Some _, NotSubterm _ -> NotSubterm blocked
 
 let make_internal n spec =
   lazy begin match Lazy.force spec with
-  | NotSubterm -> internal n
+  | NotSubterm None -> internal n
   | spec -> spec
   end
 
 type check_result =
-  | InvalidSubterm
+  | InvalidSubterm of GlobRef.t option
   | NeedReduce of Int.Set.t (* empty = NoNeedReduce *)
 
 let check t tree =
   match t with
   | DeadCode -> NeedReduce Int.Set.empty
   | Vars l ->   NeedReduce l
-  | Subterm (Strict, tree', l) ->
+  | Subterm (Strict, tree', l, blocked) ->
     if WfPaths.incl tree tree' then
       NeedReduce l
     else
-      InvalidSubterm
-  | NotSubterm | Subterm (Large, _, _) -> InvalidSubterm
+      InvalidSubterm blocked
+  | NotSubterm blocked | Subterm (Large, _, _, blocked) -> InvalidSubterm blocked
 
 let inter_spec s1 s2 =
   match s1, s2 with
   | s, DeadCode | DeadCode, s -> s
-  | NotSubterm, _ | _, NotSubterm -> NotSubterm
+  | NotSubterm None, _ | _, NotSubterm None -> NotSubterm None
+  | NotSubterm blocked, _ | _, NotSubterm blocked -> NotSubterm blocked
   | Vars l1, Vars l2 ->
     Vars (Int.Set.union l1 l2)
-  | Subterm (s, tree, l1), Vars l2
-  | Vars l1, Subterm (s, tree, l2) ->
-    Subterm (s, tree, Int.Set.union l1 l2)
-  | Subterm (s1, tree1, l1), Subterm (s2, tree2, l2) ->
-    spec_of_tree (inter_size s1 s2) (Int.Set.union l1 l2) (WfPaths.inter tree1 tree2)
+  | Subterm (s, tree, l1, blocked), Vars l2
+  | Vars l1, Subterm (s, tree, l2, blocked) ->
+    Subterm (s, tree, Int.Set.union l1 l2, blocked)
+  | Subterm (s1, tree1, l1, blocked1), Subterm (s2, tree2, l2, blocked2) ->
+    let blocked = if Option.is_empty blocked1 then blocked2 else blocked1 in
+    spec_of_tree (inter_size s1 s2) (Int.Set.union l1 l2) blocked (WfPaths.inter tree1 tree2)
 
 let inter_spec =
   Array.fold_left inter_spec DeadCode
@@ -926,10 +981,10 @@ let inter_spec =
 
 let on_constructors discr i j =
   lazy begin match Lazy.force discr with
-  | DeadCode | Vars _ | NotSubterm as spec -> spec
-  | Subterm (_, tree, vars) ->
+  | DeadCode | Vars _ | NotSubterm _ as spec -> spec
+  | Subterm (_, tree, vars, blocked) ->
     let subtree = WfPaths.dest_subterm tree i j in
-    spec_of_tree Strict vars subtree
+    spec_of_tree Strict vars blocked subtree
   end
 
 let on_branches env ind discr =
@@ -981,10 +1036,13 @@ let rec ienv_decompose_prod ?evars (env,_ as ienv) n c =
 tree for ind, knowing args. The argument tree is used to know when candidate
 nested types should be traversed, pruning the tree otherwise. This code is very
 close to check_positive in indtypes.ml, but does no positivity check and does not
-compute the number of recursive arguments. *)
+compute the number of recursive arguments. It also returns what prevents a more
+precise answer, see [blocked_by]. *)
 let get_recargs_approx ?evars env tree ind args =
+  let blocked = ref None in
   let rec build_recargs (env, ra_env as ienv) tree c =
-    let x,largs = decompose_app_list (whd_all ?evars env c) in
+    let c = whd_all ?evars env c in
+    let x,largs = decompose_app_list c in
     match kind x with
     | Prod (na,b,d) ->
        assert (List.is_empty largs);
@@ -999,11 +1057,11 @@ let get_recargs_approx ?evars env tree ind args =
       if WfPaths.is_inductive env (fst ind_kn) tree then
         build_recargs_nested ienv tree (ind_kn, largs)
       else mk_norec
-    | Const (c, _) ->
-      if WfPaths.is_primitive_positive_container env c tree then
-        build_recargs_nested_primitive ienv tree (c, largs)
-      else mk_norec
+    | Const (cst, _) when WfPaths.is_primitive_positive_container env cst tree ->
+       build_recargs_nested_primitive ienv tree (cst, largs)
     | _err ->
+       if Option.is_empty !blocked && not (WfPaths.is_norec tree) then
+         blocked := blocked_by ?evars env c;
        mk_norec
 
   and build_recargs_nested (env,_ra_env as ienv) tree (((mind,i),u), largs) =
@@ -1069,16 +1127,17 @@ let get_recargs_approx ?evars env tree ind args =
   in
   (* starting with ra_env = [] seems safe because any unbounded Rel will be
   assigned Norec *)
-  build_recargs_nested (env,[]) tree (ind, args)
-
+  let recargs = build_recargs_nested (env,[]) tree (ind, args) in
+  recargs, !blocked
 
 let prune_path ?evars env spec ind args =
   match spec with
-  | DeadCode | Vars _ | NotSubterm as spec -> spec
-  | Subterm (size, tree, vars) ->
-    let recargs = get_recargs_approx ?evars env tree ind args in
+  | DeadCode | Vars _ | NotSubterm _ as spec -> spec
+  | Subterm (size, tree, vars, blocked) ->
+    let recargs, blocked' = get_recargs_approx ?evars env tree ind args in
     let tree = WfPaths.restrict tree recargs in
-    spec_of_tree size vars tree
+    let blocked = if Option.is_empty blocked then blocked' else blocked in
+    spec_of_tree size vars blocked tree
 
 end
 
@@ -1186,8 +1245,8 @@ let check_inductive_codomain ?evars env p =
   let env = push_rel_context absctx env in
   let arctx, s = whd_decompose_prod_decls ?evars env ar in
   let env = push_rel_context arctx env in
-  let i,_l' = decompose_app (whd_all ?evars env s) in
-  isInd i
+  let s = whd_all ?evars env s in
+  if isInd (fst (decompose_app s)) then Ok () else Error (blocked_by ?evars env s)
 
 (* Check that the parameter arguments of an inductive type do not mention some
    variable range. This is used as a fast-path when casting recursive trees
@@ -1203,7 +1262,7 @@ let has_constant_parameters env nvars k ((mind, _), _) args =
    allowed to flow out of a match with predicate p in environment env. *)
 let restrict_spec ?evars env spec p =
   match spec with
-  | Subterm.NotSubterm | Subterm.Vars _ -> spec
+  | Subterm.NotSubterm _ | Subterm.Vars _ -> spec
   | _ ->
   let absctx, ar = whd_decompose_lambda_decls ?evars env p in
   let absctxlen = Context.Rel.length absctx in
@@ -1214,13 +1273,14 @@ let restrict_spec ?evars env spec p =
   let env = push_rel_context absctx env in
   let arctx, s = whd_decompose_prod ?evars env ar in
   let env = push_rel_context arctx env in
-  let i,args = decompose_app_list (whd_all ?evars env s) in
+  let s = whd_all ?evars env s in
+  let i,args = decompose_app_list s in
   match kind i with
   | Ind i ->
     if has_constant_parameters env absctxlen (List.length arctx) i args then spec
     else
       Subterm.prune_path ?evars env spec i args
-  | _ -> Subterm.not_subterm
+  | _ -> Subterm.depending_on (blocked_by ?evars env s) Subterm.not_subterm
 
 (* [filter_stack_domain env spec p] restricts the size information in stack to
    what is allowed to enter under a match with predicate p in environment env. *)
@@ -1232,6 +1292,10 @@ let filter_stack_domain stack_element_specif not_subterm ?evars env p stack =
   if noccur_with_meta 1 absctxlen ar then
     stack
   else
+    let not_subterm env t = match blocked_by ?evars env t with
+    | None -> not_subterm
+    | blocked -> Lazy.from_val (Subterm.depending_on blocked Subterm.not_subterm)
+    in
     let env = push_rel_context absctx env in
     let rec filter_stack env k ar stack = match stack with
     | [] -> []
@@ -1242,7 +1306,8 @@ let filter_stack_domain stack_element_specif not_subterm ?evars env p stack =
         let d = LocalAssum (n, a) in
         let ctx, a = whd_decompose_prod ?evars env a in
         let env_a = push_rel_context ctx env in
-        let ty, args = decompose_app_list (whd_all ?evars env_a a) in
+        let a = whd_all ?evars env_a a in
+        let ty, args = decompose_app_list a in
         let elt = match kind ty with
         | Ind ind ->
           let spec = stack_element_specif ?evars elt in
@@ -1250,11 +1315,11 @@ let filter_stack_domain stack_element_specif not_subterm ?evars env p stack =
             spec
           else
             lazy (Subterm.prune_path ?evars env_a (Lazy.force spec) ind args)
-        | _ -> not_subterm
+        | _ -> not_subterm env_a a
         in
         SArg elt :: filter_stack (push_rel d env) (k + 1) c0 stack'
       | _ ->
-        List.map (fun _ -> SArg not_subterm) stack
+        List.map (fun _ -> SArg (not_subterm env t)) stack
   in
   filter_stack env 0 ar stack
 
@@ -1266,7 +1331,11 @@ let filter_stack_domain stack_element_specif not_subterm ?evars env p stack =
 
 let rec subterm_specif ?evars renv stack t =
   (* maybe reduction is not always necessary! *)
-  let f,l = decompose_app_list (whd_all ?evars renv.env t) in
+  let t = whd_all ?evars renv.env t in
+  Subterm.depending_on (blocked_by ?evars renv.env t) (whnf_specif ?evars renv stack t)
+
+and whnf_specif ?evars renv stack t =
+  let f,l = decompose_app_list t in
     match kind f with
     | Rel k -> subterm_var k renv
     | Case (ci, u, pms, p, iv, c, lbr) -> (* iv ignored: it's just a cache *)
@@ -1288,8 +1357,9 @@ let rec subterm_specif ?evars renv stack t =
          furthermore when f is applied to a term which is strictly less than
          n, one may assume that x itself is strictly less than n
       *)
-    if not (check_inductive_codomain ?evars renv.env typarray.(i)) then Subterm.not_subterm
-    else
+    begin match check_inductive_codomain ?evars renv.env typarray.(i) with
+    | Error blocked -> Subterm.depending_on blocked Subterm.not_subterm
+    | Ok () ->
       let (ctxt,clfix) = whd_decompose_prod ?evars renv.env typarray.(i) in
       let oind =
         let env' = push_rel_context ctxt renv.env in
@@ -1310,7 +1380,9 @@ let rec subterm_specif ?evars renv stack t =
           (nbfix-i, lazy (Subterm.strict_subterm recargs)) in
         let decrArg = recindxs.(i) in
         let theBody = bodies.(i)   in
-        let sign, strippedBody = split_struct_arg ?evars renv.env decrArg theBody in
+        match split_struct_arg ?evars renv.env decrArg theBody with
+        | exception Invalid_argument _ -> Subterm.not_subterm (* not checked to be guarded *)
+        | sign, strippedBody ->
                    (* pushing the fix parameters *)
         let renv = push_ctxt_renv renv sign in
         let renv =
@@ -1321,6 +1393,7 @@ let rec subterm_specif ?evars renv stack t =
             assign_var_spec renv (1, arg_spec)
         in
         subterm_specif ?evars renv [] strippedBody)
+    end
 
     | Lambda (x,a,b) ->
       let () = assert (List.is_empty l) in
@@ -1385,8 +1458,8 @@ let illegal_rec_call renv fx = function
       List.fold_left
         (fun (i,le,lt) sbt ->
           match Lazy.force sbt with
-              (Subterm.Subterm (Strict, _, _) | DeadCode) -> (i+1, le, i::lt)
-            | (Subterm.Subterm (Large, _, _)) -> (i+1, i::le, lt)
+              (Subterm.Subterm (Strict, _, _, _) | DeadCode) -> (i+1, le, i::lt)
+            | (Subterm.Subterm (Large, _, _, _)) -> (i+1, i::le, lt)
             | _ -> (i+1, le ,lt))
         (1,[],[]) renv.genv in
           (le_vars,lt_vars)) in
@@ -1395,6 +1468,11 @@ let illegal_rec_call renv fx = function
     (* Typically the case of a recursive call encapsulated under a
        rewriting before been applied to the parameter of a constructor *)
     NotEnoughArgumentsForFixCall fx
+
+let error_blocked_by blocked err =
+  match blocked with
+  | None -> err
+  | Some gr -> RecursiveCallBlockedBy (gr, err)
 
 let set_need_reduce_one env nr err rs =
   let mr = List.length rs in
@@ -1409,7 +1487,7 @@ let set_need_reduce_top env err rs =
   set_need_reduce_one env (List.length rs) err rs
 
 type check_subterm_result = Subterm.check_result =
-  | InvalidSubterm
+  | InvalidSubterm of GlobRef.t option
   | NeedReduce of Int.Set.t (* empty = NoNeedReduce *)
 
 
@@ -1517,6 +1595,11 @@ let rec reduce_and_contract_cofix ?evars env c =
     reduce_and_contract_cofix ?evars env (mkApp (contract_cofix cofix, args))
   | _ -> hd, args
 
+(* Attempt to reduce the head of a term *)
+type head_expansion =
+  | Expanded of constr * stack_element list (* the arguments to add to the stack *)
+  | Stuck of GlobRef.t option (* see [blocked_by] *)
+
 (* Check if [def] is a guarded fixpoint body with decreasing arg.
    given [recpos], the decreasing arguments of each mutually defined
    fixpoint. *)
@@ -1557,13 +1640,15 @@ let check_one_fix ?evars renv recpos trees def =
                   let z = List.nth stack np in
                   match Subterm.check (Lazy.force (stack_element_specif ?evars z)) trees.(glob) with
                   | NeedReduce l -> set_need_reduce renv.env l (illegal_rec_call renv glob z) rs
-                  | InvalidSubterm -> raise (FixGuardError (renv.env, illegal_rec_call renv glob z))
+                  | InvalidSubterm blocked ->
+                    let err = error_blocked_by blocked (illegal_rec_call renv glob z) in
+                    raise (FixGuardError (renv.env, err))
               else rs
             in
             check_rec_call_state renv NoNeedReduce stack rs (fun () ->
                 match lookup_rel p renv.env with
-                | LocalAssum _ -> None
-                | LocalDef (_,c,_) -> Some (lift p c, []))
+                | LocalAssum _ -> Stuck None
+                | LocalDef (_,c,_) -> Expanded (lift p c, []))
 
         | Case (ci, u, pms, ret, iv, c_0, br) -> (* iv ignored: it's just a cache *)
             let (ci, (p,_), _iv, c_0, brs) = expand_case renv.env (ci, u, pms, ret, iv, c_0, br) in
@@ -1585,11 +1670,12 @@ let check_one_fix ?evars renv recpos trees def =
                  constructor in c_0 (we unfold definitions too) *)
               let hd, args = reduce_and_contract_cofix ?evars renv.env c_0 in
               match kind hd with
-              | Construct cstr -> Some (apply_branch cstr (Array.to_list args) ci brs, [])
+              | Construct cstr -> Expanded (apply_branch cstr (Array.to_list args) ci brs, [])
               | CoFix _ | Ind _ | Lambda _ | Prod _ | LetIn _
               | Sort _ | Int _ | Float _ | String _ | Array _ -> assert false
               | Rel _ | Var _ | Const _ | App _ | Case _ | Fix _
-              | Proj _ | Cast _ | Meta _ | Evar _ -> None)
+              | Proj _ | Cast _ | Meta _ | Evar _ ->
+                Stuck (blocked_by ?evars renv.env (mkApp (hd, args))))
 
         (* Enables to traverse Fixpoint definitions in a more intelligent
            way, ie, the rule :
@@ -1629,24 +1715,24 @@ let check_one_fix ?evars renv recpos trees def =
             check_rec_call_state renv needreduce_fix non_absorbed_stack rs (fun () ->
               (* we try hard to reduce the fix away by looking for a
                  constructor in [decrArg] (we unfold definitions too) *)
-              if List.length stack <= decrArg then None else
+              if List.length stack <= decrArg then Stuck None else
               match List.nth stack decrArg with
-              | SArg _ -> (* A match on the way *) None
+              | SArg _ -> (* A match on the way *) Stuck None
               | SClosure (_,_,n,recArg) ->
               let c = whd_all ?evars renv.env (lift n recArg) in
               let hd, _ = decompose_app_list c in
               match kind hd with
-              | Construct _ -> Some (contract_fix fix, absorbed_stack)
+              | Construct _ -> Expanded (contract_fix fix, absorbed_stack)
               | CoFix _ | Ind _ | Lambda _ | Prod _ | LetIn _
               | Sort _ | Int _ | Float _ | String _
               | Array _ -> assert false
               | Rel _ | Var _ | Const _ | App _ | Case _ | Fix _
-              | Proj _ | Cast _ | Meta _ | Evar _ -> None)
+              | Proj _ | Cast _ | Meta _ | Evar _ -> Stuck (blocked_by ?evars renv.env c))
 
         | Const (kn,_u as cu) ->
             check_rec_call_state renv NoNeedReduce stack rs (fun () ->
-                if evaluable_constant kn renv.env then Some (constant_value_in renv.env cu, [])
-                else None)
+                if evaluable_constant kn renv.env then Expanded (constant_value_in renv.env cu, [])
+                else Stuck (blocked_by ?evars renv.env t))
 
         | Lambda (x,a,b) ->
             begin
@@ -1672,11 +1758,11 @@ let check_one_fix ?evars renv recpos trees def =
             let renv' = push_fix_renv renv recdef in
             Array.fold_left (fun rs body ->
                 let needreduce', rs = check_rec_call renv' rs body in
-                check_rec_call_state renv needreduce' stack rs (fun _ -> None))
+                check_rec_call_state renv needreduce' stack rs (fun _ -> Stuck None))
               rs bodies
 
         | Ind _ | Construct _ ->
-            check_rec_call_state renv NoNeedReduce stack rs (fun () -> None)
+            check_rec_call_state renv NoNeedReduce stack rs (fun () -> Stuck None)
 
         | Proj (p, _, c) ->
             begin
@@ -1686,19 +1772,20 @@ let check_one_fix ?evars renv recpos trees def =
                  constructor in c (we unfold definitions too) *)
               let hd, args = reduce_and_contract_cofix ?evars renv.env c in
               match kind hd with
-              | Construct _ -> Some (args.(Projection.npars p + Projection.arg p), [])
+              | Construct _ -> Expanded (args.(Projection.npars p + Projection.arg p), [])
               | CoFix _ | Ind _ | Lambda _ | Prod _ | LetIn _
               | Sort _ | Int _ | Float _ | String _ | Array _ -> assert false
               | Rel _ | Var _ | Const _ | App _ | Case _ | Fix _
-              | Proj _ | Cast _ | Meta _ | Evar _ -> None)
+              | Proj _ | Cast _ | Meta _ | Evar _ ->
+                Stuck (blocked_by ?evars renv.env (mkApp (hd, args))))
             end
 
         | Var id ->
             check_rec_call_state renv NoNeedReduce stack rs (fun () ->
               let open! Context.Named.Declaration in
               match lookup_named id renv.env with
-              | LocalAssum _ -> None
-              | LocalDef (_,c,_) -> Some (c, []))
+              | LocalAssum _ -> Stuck None
+              | LocalDef (_,c,_) -> Expanded (c, []))
 
         | LetIn (x,c,t,b) ->
             let needreduce_c, rs = check_rec_call renv rs c in
@@ -1758,19 +1845,22 @@ let check_one_fix ?evars renv recpos trees def =
        needs the state to be reduced before continuing checking *)
     match needreduce_of_head ||| needreduce_of_stack stack with
     | NoNeedReduce -> rs
-    | NeedReduce _ as e ->
+    | NeedReduce (env, err) as e ->
         (* Expand if possible, otherwise, last chance, propagate need
-           for expansion, in the hope to be eventually erased *)
+           for expansion, in the hope to be eventually erased. There is no such
+           hope if the expansion only awaits a body, since it can then reveal
+           an illegal call. *)
         match expand_head () with
-        | None -> e :: List.tl rs
-        | Some (c, stack') -> check_rec_call_stack renv (stack'@stack) rs c
+        | Stuck None -> e :: List.tl rs
+        | Stuck (Some _ as blocked) -> raise (FixGuardError (env, error_blocked_by blocked err))
+        | Expanded (c, stack') -> check_rec_call_stack renv (stack'@stack) rs c
 
   and check_inert_subterm_rec_call renv rs c =
     (* Check rec calls of a term which does not interact with its
        immediate context and which can be possibly erased at higher
        level of the redex stack *)
     let need_reduce, rs = check_rec_call renv rs c in
-    check_rec_call_state renv need_reduce [] rs (fun () -> None)
+    check_rec_call_state renv need_reduce [] rs (fun () -> Stuck None)
 
   and check_rec_call renv rs c =
     (* either fails if a non guarded call occurs or tells if there is
@@ -1790,6 +1880,7 @@ let raise_fix_guard_err_fn env recdef names =
   let fixenv = push_rec_types recdef env in
   let vdefj = judgment_of_fixpoint recdef in
   let raise_err env i err =
+    let env = Environ.hide_replaceable_bodies false env in
     error_ill_formed_rec_body env (Type_errors.FixGuardError err) names i fixenv vdefj in
   raise_err
 
@@ -1807,7 +1898,7 @@ let inductive_of_mutfix ?evars env ((nvect, bodynum), (names, types, bodies as r
   (* Check the i-th definition with recarg *)
   let find_ind env i recarg def =
     let ctx, body =
-      try split_struct_arg ?evars env recarg def
+      try split_struct_arg ?evars (guard_env env) recarg def
       with Invalid_argument _ ->
         raise_err env i (NotEnoughAbstractionInFixBody recarg)
     in
@@ -1880,7 +1971,7 @@ let check_fix_pre_sorts ?evars env ((nvect, _), (names, _, bodies as recdef) as 
       let trees = Array.map (fun ind -> WfPaths.lookup_subterms env ind) inds in
       for i = 0 to Array.length bodies - 1 do
         let (fenv, body) = rdef.(i) in
-        let renv = make_renv fenv nvect.(i) trees.(i) in
+        let renv = make_renv (guard_env fenv) nvect.(i) trees.(i) in
         try check_one_fix ?evars renv nvect trees body
         with FixGuardError (err_env, err) -> raise_err err_env i err
       done
@@ -1970,7 +2061,7 @@ let check_one_cofix ?evars env nbfix def vlra =
             let (_, (p,_), _iv, tm, vrest) = expand_case env (ci, u, pms, p, iv, tm, br) in
             let tree = match restrict_spec ?evars env (Subterm.strict_subterm tree) p with
             | Vars _ | DeadCode -> assert false
-            | Subterm (_, tree', _) -> tree'
+            | Subterm (_, tree', _, _) -> tree'
             | _ -> raise (CoFixGuardError (env, ReturnPredicateNotCoInductive c))
             in
                if (noccur_with_meta n nbfix p) then
@@ -2007,8 +2098,9 @@ let check_cofix ?evars env (_bodynum,(names,types,bodies as recdef)) =
       try
         let ((mind, _),_) = codomain_is_coind ?evars env types.(i) in
         let vlra = WfPaths.lookup_subterms env mind in
-        check_one_cofix ?evars fixenv nbfix bodies.(i) vlra
+        check_one_cofix ?evars (guard_env fixenv) nbfix bodies.(i) vlra
       with CoFixGuardError (errenv,err) ->
+        let errenv = Environ.hide_replaceable_bodies false errenv in
         error_ill_formed_rec_body errenv (Type_errors.CoFixGuardError err) names i
           fixenv (judgment_of_fixpoint recdef)
     done
