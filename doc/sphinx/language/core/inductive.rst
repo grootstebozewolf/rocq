@@ -1454,7 +1454,8 @@ As the guard condition is not invariant by conversion, it cannot rely on a
 definition that can be replaced.
 
 For the same reason, a recursive call is rejected if it would only be erased by
-the reduction of a constant that has no transparent definition.
+the reduction of a constant that has no transparent definition. This applies to
+all axioms and opaque constants, also outside of modules.
 
 .. example:: Recursion through a functor parameter
 
@@ -1479,8 +1480,8 @@ the reduction of a constant that has no transparent definition.
       End F.
 
    In the following module, :g:`apply` has a convertible definition, so
-   :g:`F M` is allowed. With this definition, the evaluation of
-   :g:`zero (S p)` could evaluate :g:`zero (S p)` again.
+   :g:`F M` is allowed. If :g:`zero` was accepted in :g:`F`, then the evaluation
+   of :g:`zero (S p)` in :g:`F M` could evaluate :g:`zero (S p)` again.
 
    .. rocqtop:: in
 

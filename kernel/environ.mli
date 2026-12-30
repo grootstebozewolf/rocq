@@ -403,8 +403,8 @@ val hide_replaceable_bodies : bool -> env -> env
     Criteria that inspect the syntax of a term, such as the guard condition, are
     not invariant by conversion, and module operations do not check them again.
     So they have to be checked in this environment. What they learn from a body
-    then remains true, but they must not conclude anything from the absence of a
-    body. *)
+    then remains true, but they must not accept a term because a body is
+    absent. *)
 
 (** {5 Universe constraints } *)
 

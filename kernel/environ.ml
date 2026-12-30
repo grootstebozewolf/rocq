@@ -300,7 +300,10 @@ let fold_inductives f env acc =
 
 (* Global constants *)
 
-(* Is this module, or one that contains it, declared without being defined? *)
+(* Is this module, or one that contains it, declared without being defined?
+   Module types are not in [env_modules], so the constants of a module type keep
+   their body while the rest of it is checked. That is fine: [with Definition]
+   does not replace a body, and an implementation has its own fixpoints. *)
 let rec is_in_abstract_module env mp =
   let is_abstract = match ModPath.Map.find_opt mp env.env_modules with
   | None -> false (* still being defined *)

@@ -73,7 +73,8 @@ Module Type SigCofix. Definition K s := Cons 0 s. End SigCofix.
 
 Module FCofix (X : SigCofix).
   Fail CoFixpoint c := X.K c.
-  CoFixpoint c n := Cons (match X.K (Cons n (cofix s := Cons 0 s)) with Cons n _ => n end) (c n).
+  (* fine in the arguments of the corecursive call *)
+  CoFixpoint c s := Cons 0 (c (X.K s)).
 End FCofix.
 
 (* [with Definition] checks that the bodies are convertible, but it does not
@@ -134,3 +135,16 @@ Module F' (X : Sig').
 
   Check eq_refl : f (map S 0) = op 0 1.
 End F'.
+
+(* A fixpoint that was accepted without checking its guard can have abstractions
+   that are hidden for the guard condition of another one. *)
+
+Module Type SigId. Definition id (g : nat -> nat) := g. End SigId.
+
+Module FUnchecked (X : SigId).
+  Unset Guard Checking.
+  Fixpoint g : nat -> nat := X.id (fun n => n).
+  Set Guard Checking.
+  Fixpoint f n := match n with 0 => 0 | S m => g m + f m end.
+  Fail Fixpoint f' n := match n with 0 => 0 | S m => f' (g m) end.
+End FUnchecked.

@@ -1257,6 +1257,8 @@ let explain_not_match_error = function
     str "types given to " ++ Id.print id ++ str " differ:" ++ spc () ++
     str "expected" ++ spc () ++ typ2 ++ spc () ++
     str "but found" ++ spc () ++ typ1
+  | NotSameRecursiveStructureField id ->
+    str "the recursive arguments of the constructors of " ++ Id.print id ++ str " differ"
   | NotConvertibleConstructorField (id, None) ->
     str "types given to constructor " ++ Id.print id ++ str " differ"
   | NotConvertibleConstructorField (id, Some (env, typ1, typ2)) ->

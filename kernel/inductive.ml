@@ -92,7 +92,8 @@ let rec blocked_by ?evars env c =
     begin match lookup_constant_opt cst env with
     | Some { const_body = Primitive _; _ } ->
       Array.find_map (fun arg -> blocked_by ?evars env (whd_all ?evars env arg)) args
-    | Some _ | None (* side effects may not be there yet when elaborating a term *) ->
+    | Some _
+    | None (* only when elaborating a term, whose side effects may not be there yet *) ->
       Some (GlobRef.ConstRef cst)
     end
   | Case (ci, _, _, _, CaseInvert _, _, _) ->
@@ -1381,7 +1382,10 @@ and whnf_specif ?evars renv stack t =
         let decrArg = recindxs.(i) in
         let theBody = bodies.(i)   in
         match split_struct_arg ?evars renv.env decrArg theBody with
-        | exception Invalid_argument _ -> Subterm.not_subterm (* not checked to be guarded *)
+        | exception Invalid_argument _ ->
+          (* The abstractions of a fixpoint that was accepted without checking its
+             guard can come from a body that is hidden here. *)
+          Subterm.not_subterm
         | sign, strippedBody ->
                    (* pushing the fix parameters *)
         let renv = push_ctxt_renv renv sign in

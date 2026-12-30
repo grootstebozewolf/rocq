@@ -5,6 +5,7 @@
 Module Type Sig. Parameter a : (nat -> nat) -> nat. End Sig.
 Module Impl. Definition a (f : nat -> nat) := f 0. End Impl.
 
+(* The call is illegal once the body is known. *)
 Fail Fixpoint rec (n : nat) := let _ := Impl.a rec in 0.
 
 Module F (X : Sig).

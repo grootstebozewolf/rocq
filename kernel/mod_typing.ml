@@ -149,7 +149,8 @@ let rec check_with_def (cst, ustate) env struc (idl, wth) mp =
              replace it: the guard condition of the fixpoints in the rest of the
              signature may rely on it, and it is not invariant by conversion. *)
           cb
-        | Undef _ | OpaqueDef _ | Primitive _ | Symbol _ ->
+        | Undef _ | OpaqueDef _
+        | Primitive _ | Symbol _ (* already rejected above *) ->
           { cb with
             const_body = Def wth.w_def;
             const_type = typ;

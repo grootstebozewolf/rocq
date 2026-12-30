@@ -88,3 +88,7 @@ Recursive definition is:
                 | 0 => 0
                 | S _ => f n
                 end".
+File "./output/GuardModules.v", line 37, characters 0-24:
+The command has indeed failed with message:
+Signature components for field t do not match:
+the recursive arguments of the constructors of t differ.

@@ -7,15 +7,23 @@ Module GuardCondition.
   Module Type T.
     Symbol K : (nat -> nat) -> nat -> nat.
     Rewrite Rule K_rule := K ?g ?m => ?g ?m.
+    Symbol p : nat -> nat.
+    Rewrite Rule p_rule := p (S ?m) => ?m.
   End T.
 
   Module M.
     Definition K (g : nat -> nat) (m : nat) := (fun _ => g m) (g (S m)).
+    Definition p (n : nat) := match n with 0 => 0 | S m => m end.
   End M.
 
   Module F (X : T).
     Fail Fixpoint f (n : nat) : nat :=
       match n with 0 => 0 | S m => let _ := X.K f m in 0 end.
+    Fail Fixpoint f (n : nat) : nat :=
+      match n with 0 => 0 | S m => X.K f m end.
+    (* the size of an argument *)
+    Fail Fixpoint f (n : nat) : nat :=
+      match n with 0 => 0 | S m => f (X.p (S m)) end.
   End F.
 
   Module N := F M.
