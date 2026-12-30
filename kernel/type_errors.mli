@@ -25,6 +25,11 @@ type 'constr pfix_guard_error =
   | RecursionNotOnInductiveType of 'constr
   | RecursionOnIllegalTerm of int * (env * 'constr) * (int list * int list) Lazy.t
   | NotEnoughArgumentsForFixCall of int
+  | RecursiveCallBlockedBy of GlobRef.t * 'constr pfix_guard_error
+    (** This error depends on a constant that the guard condition cannot unfold:
+        it has no body, or it can be replaced, see
+        [Environ.hide_replaceable_bodies]. With an inductive type, reduction is
+        blocked by the indices of a [match] on it. *)
   | FixpointOnNonEliminable of Sorts.t * Sorts.t
 
 type 'constr pcofix_guard_error =

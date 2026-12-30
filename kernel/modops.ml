@@ -34,6 +34,7 @@ type signature_mismatch_error =
   | ModuleFieldExpected
   | ModuleTypeFieldExpected
   | NotConvertibleInductiveField of Id.t * (env * types * types) option
+  | NotSameRecursiveStructureField of Id.t
   | NotConvertibleConstructorField of Id.t * (env * types * types) option
   | NotConvertibleBodyField of (env * constr * constr) option
   | NotConvertibleTypeField of env * types * types

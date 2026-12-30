@@ -393,6 +393,19 @@ val shallow_add_module : ModPath.t -> module_body -> env -> env
 val lookup_module : ModPath.t -> env -> module_body
 val lookup_modtype : ModPath.t -> env -> module_type_body
 
+val hide_replaceable_bodies : bool -> env -> env
+(** In the environment [hide_replaceable_bodies true env], constants only have a
+    body if module operations cannot replace it by another one. The constants of
+    modules that are declared but not defined, such as functor parameters, look
+    like axioms: even if they are transparent, all we know about the body of
+    their implementation is that it is convertible.
+
+    Criteria that inspect the syntax of a term, such as the guard condition, are
+    not invariant by conversion, and module operations do not check them again.
+    So they have to be checked in this environment. What they learn from a body
+    then remains true, but they must not accept a term because a body is
+    absent. *)
+
 (** {5 Universe constraints } *)
 
 val check_univ_constraints : Univ.UnivConstraints.t -> env -> bool

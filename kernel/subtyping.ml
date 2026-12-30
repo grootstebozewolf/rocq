@@ -213,7 +213,11 @@ let check_inductive (cst, ustate) trace env mp1 l info1 mp2 mib2 subst1 subst2 =
       (* user_lc ignored *)
       (* user_arity ignored *)
       check (fun p -> p.mind_nrealargs) Int.equal (fun _ -> NotConvertibleInductiveField (p2.mind_typename, None)); (* How can it fail since the type of inductive are checked below? [HH] *)
-      (* listrec ignored *)
+      (* The recursive structure is not invariant by conversion, since reduction
+         can erase recursive occurrences. The guard condition relies on it, so it
+         has to be the same. *)
+      check (fun p -> p.mind_automaton) (Rtree.Automaton.equal Declareops.eq_recarg)
+        (fun _ -> NotSameRecursiveStructureField p2.mind_typename);
       (* finite done *)
       (* nparams done *)
       (* params_ctxt done because part of the inductive types *)

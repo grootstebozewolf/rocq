@@ -534,7 +534,7 @@ let explain_not_product env sigma c =
   str "while it is expected to be" ++
   (if EConstr.isType sigma c then str " a sort" else (brk(1,1) ++ pr)) ++ str "."
 
-let explain_ill_formed_fix_body env sigma names i = function
+let rec explain_ill_formed_fix_body env sigma names i = function
   (* Fixpoint guard errors *)
   | NotEnoughAbstractionInFixBody k ->
       fmt "Not enough abstractions in the definition:@ expected at least %d according to the \"struct\" annotation" (k+1)
@@ -569,6 +569,25 @@ let explain_ill_formed_fix_body env sigma names i = function
             Name id -> Id.print id
           | Anonymous -> str "the " ++ pr_nth i ++ str " definition" in
      str "Recursive call to " ++ called ++ str " has not enough arguments"
+  | RecursiveCallBlockedBy (gr, err) ->
+      let pr = quote (Termops.pr_global_env env gr) in
+      let reason = match gr with
+      | ConstRef cst ->
+        begin match lookup_constant_opt cst env with
+        | Some { const_body = Def _; _ } ->
+          pr ++ strbrk " cannot be unfolded here, since a module operation can replace its definition"
+        | Some { const_body = Symbol _; _ } ->
+          strbrk "no rewrite rule of " ++ pr ++ strbrk " can be used here"
+        | Some { const_body = Undef _ | OpaqueDef _ | Primitive _; _ } | None ->
+          pr ++ strbrk " has no definition that can be unfolded"
+        end
+      | IndRef _ ->
+        strbrk "a match on " ++ pr ++
+        strbrk " cannot be reduced here, since its indices are not convertible to those of the constructor"
+      | VarRef _ | ConstructRef _ -> assert false (* they do not block reduction *)
+      in
+      explain_ill_formed_fix_body env sigma names i err ++ spc () ++
+      str "(" ++ reason ++ str ")"
   | FixpointOnNonEliminable (s, s') ->
   let pr_sort u = quote @@ Flags.with_option PrintingFlags.print_universes (Printer.pr_sort sigma) u in
     fmt "Cannot define a fixpoint@ with principal argument living in sort %t@ \
@@ -1238,6 +1257,8 @@ let explain_not_match_error = function
     str "types given to " ++ Id.print id ++ str " differ:" ++ spc () ++
     str "expected" ++ spc () ++ typ2 ++ spc () ++
     str "but found" ++ spc () ++ typ1
+  | NotSameRecursiveStructureField id ->
+    str "the recursive arguments of the constructors of " ++ Id.print id ++ str " differ"
   | NotConvertibleConstructorField (id, None) ->
     str "types given to constructor " ++ Id.print id ++ str " differ"
   | NotConvertibleConstructorField (id, Some (env, typ1, typ2)) ->

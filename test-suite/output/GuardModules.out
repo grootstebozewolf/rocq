@@ -1,0 +1,94 @@
+File "./output/GuardModules.v", line 11, characters 2-64:
+The command has indeed failed with message:
+Recursive definition of f is ill-formed.
+In environment
+f : nat -> nat
+n : nat
+m : nat
+Recursive call to f has not enough arguments ("X.K" cannot be unfolded here,
+since a module operation can replace its definition).
+Recursive definition is:
+"fun n : nat => match n with
+                | 0 => 0
+                | S m => X.K f m
+                end".
+File "./output/GuardModules.v", line 12, characters 2-66:
+The command has indeed failed with message:
+Recursive definition of f is ill-formed.
+In environment
+f : nat -> nat
+n : nat
+m : nat
+Recursive call to f has principal argument equal to 
+"X.h m" instead of "m" ("X.h" has no definition that can be
+unfolded).
+Recursive definition is:
+"fun n : nat => match n with
+                | 0 => 0
+                | S m => f (X.h m)
+                end".
+File "./output/GuardModules.v", line 13, characters 2-62:
+The command has indeed failed with message:
+Recursive definition of f is ill-formed.
+In environment
+f : nat -> nat
+n : nat
+m : nat
+Recursive call to f has not enough arguments ("X.a" has no definition that
+can be unfolded).
+Recursive definition is:
+"fun n : nat => match n with
+                | 0 => 0
+                | S _ => X.a f
+                end".
+File "./output/GuardModules.v", line 21, characters 2-158:
+The command has indeed failed with message:
+Recursive definition of f is ill-formed.
+In environment
+f : nat -> seq X.a X.b -> nat
+n : nat
+e : seq X.a X.b
+k : nat
+Recursive call to f has principal argument equal to 
+"k" instead of a subterm of "n" (a match on "seq" cannot be reduced here,
+since its indices are not convertible to those of the
+constructor).
+Recursive definition is:
+"fun (n : nat) (e : seq X.a X.b) =>
+ match match e in seq _ y return box y with
+       | srefl _ => Box X.a n
+       end with
+ | Box _ k => f k e
+ end".
+File "./output/GuardModules.v", line 26, characters 0-63:
+The command has indeed failed with message:
+Recursive definition of f is ill-formed.
+In environment
+f : nat -> nat
+n : nat
+m : nat
+Recursive call to f has not enough arguments ("opaque" has no definition that
+can be unfolded).
+Recursive definition is:
+"fun n : nat => match n with
+                | 0 => 0
+                | S _ => opaque f
+                end".
+File "./output/GuardModules.v", line 29, characters 0-58:
+The command has indeed failed with message:
+Recursive definition of f is ill-formed.
+In environment
+f : nat -> nat
+n : nat
+m : nat
+Recursive call to f has principal argument equal to 
+"n" instead of "m".
+Recursive definition is:
+"fun n : nat => match n with
+                | 0 => 0
+                | S _ => f n
+                end".
+File "./output/GuardModules.v", line 37, characters 0-24:
+The command has indeed failed with message:
+Signature components for field t do not match:
+the recursive arguments of the constructors of t differ.

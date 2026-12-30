@@ -1439,6 +1439,61 @@ breaking strong normalization.
         | S n => zero n
         end.
 
+.. _guard-condition-modules:
+
+Guard Condition and Modules
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The guard condition can unfold constants, as in the
+:ref:`computed-subterm example <computed-subterm-example>` above, but it does
+not unfold those of functor parameters and of modules declared with
+:cmd:`Declare Module`, even if the module type gives their definition.
+When such a module is replaced by an actual one, its constants can have another
+definition, provided that it is convertible, and fixpoints are not checked again.
+As the guard condition is not invariant by conversion, it cannot rely on a
+definition that can be replaced.
+
+For the same reason, a recursive call is rejected if it would only be erased by
+the reduction of a constant that has no transparent definition. This applies to
+all axioms and opaque constants, also outside of modules.
+
+.. example:: Recursion through a functor parameter
+
+   .. rocqtop:: in reset
+
+      Module Type T.
+        Definition apply (g : nat -> nat) (m : nat) := g m.
+      End T.
+
+      Module F (X : T).
+
+   .. rocqtop:: all
+
+      Fail Fixpoint zero (n : nat) : nat :=
+        match n with
+        | 0 => 0
+        | S p => X.apply zero p
+        end.
+
+   .. rocqtop:: in
+
+      End F.
+
+   In the following module, :g:`apply` has a convertible definition, so
+   :g:`F M` is allowed. If :g:`zero` was accepted in :g:`F`, then the evaluation
+   of :g:`zero (S p)` in :g:`F M` could evaluate :g:`zero (S p)` again.
+
+   .. rocqtop:: in
+
+      Module M.
+        Definition apply (g : nat -> nat) (m : nat) := (fun _ => g m) (g (S m)).
+      End M.
+
+      Module FM := F M.
+
+   A fixpoint can still use the constants of a functor parameter, for example by
+   applying them to the result of a recursive call.
+
 .. _inductive-definitions:
 
 Theory of inductive definitions

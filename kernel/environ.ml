@@ -102,6 +102,7 @@ type env = {
   vm_library : Vmlibrary.t;
   retroknowledge : Retroknowledge.retroknowledge;
   rewrite_rules_allowed : bool;
+  replaceable_bodies_hidden : bool; (* see [hide_replaceable_bodies] *)
 
   (* caches *)
   env_nb_rel        : int;
@@ -146,6 +147,7 @@ let empty_env = {
   vm_library = Vmlibrary.empty;
   retroknowledge = Retroknowledge.empty;
   rewrite_rules_allowed = false;
+  replaceable_bodies_hidden = false;
   constant_deps = CEphemeron.create DepCache.empty;
 }
 
@@ -298,10 +300,36 @@ let fold_inductives f env acc =
 
 (* Global constants *)
 
+(* Is this module, or one that contains it, declared without being defined?
+   Module types are not in [env_modules], so the constants of a module type keep
+   their body while the rest of it is checked. That is fine: [with Definition]
+   does not replace a body, and an implementation has its own fixpoints. *)
+let rec is_in_abstract_module env mp =
+  let is_abstract = match ModPath.Map.find_opt mp env.env_modules with
+  | None -> false (* still being defined *)
+  | Some mb ->
+    match mod_expr mb with
+    | Abstract -> true
+    | Algebraic _ | Struct _ | FullStruct -> false
+  in
+  is_abstract ||
+  match mp with
+  | ModPath.MPdot (mp, _) -> is_in_abstract_module env mp
+  | ModPath.MPfile _ | ModPath.MPbound _ -> false
+
+let hide_replaceable_bodies b env = { env with replaceable_bodies_hidden = b }
+
+let visible_constant_body kn cb env =
+  if not env.replaceable_bodies_hidden then cb
+  else match cb.const_body with
+  | Def _ | Symbol _ when is_in_abstract_module env (Constant.modpath kn) ->
+    { cb with const_body = Undef None }
+  | Def _ | Symbol _ | Undef _ | OpaqueDef _ | Primitive _ -> cb
+
 let lookup_constant_opt kn env =
   match Cmap.find_opt kn env.env_constants with
   | None -> None
-  | Some (cb, _, _) -> Some cb
+  | Some (cb, _, _) -> Some (visible_constant_body kn cb env)
 
 let missing_constant kn =
   anomaly Pp.(str "Constant " ++ Constant.print kn ++ str" does not appear in the environment.")
@@ -312,7 +340,7 @@ let lookup_constant_key kn env = match Cmap.find_opt kn env.env_constants with
 
 let lookup_constant kn env = match Cmap.find_opt kn env.env_constants with
 | None -> missing_constant kn
-| Some (cb, _, _) -> cb
+| Some (cb, _, _) -> visible_constant_body kn cb env
 
 let lookup_constant_canonical kn env = match Cmap.find_opt kn env.env_constants with
 | None -> missing_constant kn
